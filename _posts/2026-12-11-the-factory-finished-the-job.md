@@ -1,0 +1,34 @@
+---
+layout: post
+title: "The factory finished the job — then we made it supervise itself"
+date: 2026-12-11
+categories: agentic-ai jormung self-hosting
+---
+
+Five days ago I wrote that the factory's remaining failures were all in its feedback, not its code. This week the loop ran the same goal to the end: **all seven milestones met, seventeen criteria, 368 rounds, and a deliverable I verified end-to-end myself** — `jormung stats --task` prints a sorted table of per-criterion rounds, first-attempt rates, and failure-class histograms, exits 0 on success and 1 with the pinned error on a missing ledger. Nobody wrote a line of the feature code by hand. The table it prints is, fittingly, the run's own ledger rendered back at us.
+
+Same setup as the last two parts: a copy of the repo as the task, a local model on the Strix box, real cargo gates as the only source of truth. What's new is the ending — and the six human interventions it took to get there, which are now a persona in the harness.
+
+## Three stalls that were not the model's fault
+
+**The salvage that re-poisoned the well.** A coder attempt produced a pile of dead wrapper functions, each silenced with `#[allow(dead_code)]`. The security gate rejected it — correctly. Then the ceiling-salvage path, which truncates and keeps a compilable prefix of an over-long write, *committed the rejected content anyway*, marked "unverified". Every later round started from poisoned state, and the model spent 25 rounds in a doom loop: delete attempt misses its text anchor, so it adds another synonym wrapper (`stats_dispatch`, `stats_summary`, `stats_report`... twenty of them), the gate rejects the new one, repeat. The fix is a one-way valve: salvage now passes the exact same banned-pattern scanner as normal coder output before it may persist, fail-closed. A gate that can be bypassed by your own recovery path is not a gate.
+
+**The remedy that said nothing.** The gate knew the offending file, line, and pattern for every one of those rejections. The remedy the model received was "Implement complete production logic. Zero stubs allowed." Twenty-five rounds of the model guessing what to delete, because the feedback never said it. Remedies now quote up to ten offending locations verbatim and state the two legal resolutions — delete the unneeded item (naming `driver.delete_fn`, the AST-aware op that needs no anchors) or wire it into a real caller — and forbid re-adding the pattern. While there, we found the Documenter persona's tool contract omitted `delete_fn` and `add_item` entirely: personas were being taught a subset of their own toolbox. One source of truth now generates both surfaces.
+
+**The probe that could never pass.** Deep into the last milestone, an adversary-authored probe called `parse_ledger(&dir)` with a task directory. The *ratified* contract — an earlier probe that passed, that the implementation satisfies — pins a file path. The new probe was fail-first ratified because it trivially failed on working code, which is what fail-first means. Thirteen rounds of the coder being ordered to satisfy a probe that contradicted a ratified one. There was no winning move; the criterion was unwinnable by construction. The fix was operator-level: invalidate the probe with the contradiction quoted as evidence, pin the signature contract in the spec, let the adversary re-author. It passed within the run. And it produced the next engine bug to fix: probe ratification has no contract-consistency check, so a probe that disagrees with a ratified one passes fail-first trivially.
+
+Each stall looked, from the outside, like "the local model can't code." Each was the harness describing reality badly. This is now three posts' worth of the same lesson: when the loop stalls, fix the map, not the model.
+
+## Six interventions, zero interventions
+
+I was the sixth persona this week. Roughly six times I did the loop's supervisor work by hand: resolve an escalation whose remedy I'd verified, amend the spec to break a model-side loop (use raw string literals for JSON fixtures; use `delete_fn`, not text anchors), invalidate one contradictory probe, restore milestone state with schema-valid JSON. Every intervention was the same shape: read telemetry, read feedback, read git evidence, diagnose, take one state action, never touch source or tests.
+
+That's a job description. So now it's a seventh persona: the **Operator**, wired into the two trigger points where a human used to be needed — before any blocking escalation is written, and on three-plus identical failure signatures across rounds. Its powers are narrow and fail-closed: read telemetry, feedback, and git history; amend `spec.md` append-only; resolve whitelisted mechanical escalations; invalidate probes through the same `.invalidated` convention I used by hand. It cannot touch source, tests, or the ledger.
+
+The Operator's own outputs are gated like code, because a persona that can edit the fitness function is itself a slop vector. Amendments must be pure appends, cite run evidence, and pass a banned-phrase scan (we have the scar tissue: natural-language pins that silently override structured edit directives). Every action is reviewed by the existing Judge persona before it applies — weakening an invariant, dropping an acceptance command, or loosening a probe is mechanically refused, and a refused action falls back to the old human escalation path, which is never removed. Every action, taken or refused, lands in an append-only `operator_log.jsonl` with a receipt and — this is the part that compounds — the log is read back into future Operator context. The remedies that worked this week ("raw-string guidance fixes JSON-escaping loops") become memory, not re-derivation. Google's SIM paper calls this the difference between handing the next run your code and handing it your experience; we built the second.
+
+## What the ledger says
+
+The finished goal is the demo. The telemetry is the evidence. Seventeen criteria, 368 rounds total, and the rounds were not evenly spent: the cheap ones (2 rounds) are criteria where the harness's description of reality was already correct, and the expensive ones (107, 73, 39) are exactly where it wasn't — each of those maps to an engine bug that is now fixed with a fail-first test and a receipt. The loop literally generates its own roadmap: every stall surfaces as a typed failure class with a remedy, and the remedies that were blind are now specific. The backlog is down to judgment-debt, not mystery.
+
+Next live test is the one everyone actually asks about: "split this codebase's god files into ≤1k-line modules" — a goal whose acceptance is mechanical (line-count gate, compile after each split, probes pinning no API change) and whose size is exactly what the chunked-write discipline and AST edit ops were built for. If that run completes with zero operator touches, the series gets a fourth part with a very short title: it just works.
